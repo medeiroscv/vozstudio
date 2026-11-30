@@ -13,6 +13,13 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
   api:
     build: ./services/api
     environment:
@@ -25,7 +32,26 @@ services:
       S3_SECRET_KEY: ${RUSTFS_SECRET_KEY}
       S3_BUCKET: vozstudio
     depends_on:
-      worker:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      storage:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+
+  worker:
     build: ./services/worker
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
@@ -38,6 +64,8 @@ services:
       POLL_TIMEOUT: "5"
     depends_on:
       api:
+        condition: service_healthy
+      tts:
         condition: service_healthy
       storage:
         condition: service_started
@@ -52,19 +80,30 @@ services:
         limits:
           cpus: "0.50"
           memory: 512M
-  postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      storage:
-        condition: service_started
+
+  tts:
+    build: ./services/tts
+    environment:
+      HF_HOME: /models/huggingface
+      MODEL_DEVICE: ${MODEL_DEVICE:-cpu}
+      MODEL_REVISION: 9e515821e826e207cd617a0fdd0223899ed108ea
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    volumes:
+      - chatterbox_models:/models
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 5
-      start_period: 45s
+      start_period: 15m
+    deploy:
+      resources:
+        limits:
+          cpus: "2.00"
+          memory: 5G
+
   postgres:
     image: postgres:16.6-alpine
     environment:
@@ -79,6 +118,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1G
+
   redis:
     image: redis:7.4.2-alpine
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
@@ -92,6 +137,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
   storage:
     image: rustfs/rustfs:1.0.5
     command: ["/data"]
@@ -102,6 +153,7 @@ services:
       RUSTFS_CONSOLE_ADDRESS: ":9001"
       RUSTFS_CONSOLE_ENABLE: "false"
       RUSTFS_CHECK_UPDATE: "false"
+      RUSTFS_OBS_LOGGER_LEVEL: "error"
       RUSTFS_HEALTH_ENDPOINT_ENABLE: "true"
     volumes:
       - audio_data:/data
@@ -109,6 +161,12 @@ services:
       storage-perms:
         condition: service_completed_successfully
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+
   storage-perms:
     image: alpine:3.21.3
     user: "0:0"
@@ -116,7 +174,11 @@ services:
     volumes:
       - audio_data:/data
     restart: "no"
+
 volumes:
   postgres_data:
   redis_data:
   audio_data:
+  chatterbox_models:
+
+
