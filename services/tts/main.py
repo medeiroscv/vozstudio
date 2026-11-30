@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import threading
 
 import numpy as np
@@ -8,10 +9,31 @@ import torch
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
-app = FastAPI(title="Voz Studio TTS", version="0.1.0")
+app = FastAPI(title="Voz Studio TTS", version="0.2.0")
 model = None
 model_error = None
 lock = threading.Lock()
+MAX_TEXT_CHARS = 3000
+SEGMENT_CHARS = 280
+
+
+def split_text(text, limit=SEGMENT_CHARS):
+    remaining = text.strip()
+    segments = []
+    while len(remaining) > limit:
+        window = remaining[:limit + 1]
+        cut = max(window.rfind(mark) for mark in (". ", "! ", "? ", "; ", ": "))
+        if cut < limit // 2:
+            cut = window.rfind(" ")
+        if cut <= 0:
+            cut = limit
+        else:
+            cut += 1
+        segments.append(remaining[:cut].strip())
+        remaining = remaining[cut:].strip()
+    if remaining:
+        segments.append(remaining)
+    return segments
 
 
 @app.on_event("startup")
@@ -43,8 +65,8 @@ async def generate(
 ):
     if model is None:
         raise HTTPException(503, "Modelo ainda não está pronto")
-    if not text.strip() or len(text) > 300:
-        raise HTTPException(422, "O texto deve ter entre 1 e 300 caracteres nesta versão.")
+    if not text.strip() or len(text) > MAX_TEXT_CHARS:
+        raise HTTPException(422, "O texto deve ter entre 1 e 3.000 caracteres.")
     if not 0.25 <= exaggeration <= 2 or not 0.05 <= temperature <= 5 or not 0.2 <= cfg_weight <= 1:
         raise HTTPException(422, "Parâmetros fora dos limites oficiais do Space PT-BR.")
     reference_path = None
@@ -59,11 +81,34 @@ async def generate(
             reference_path = f"/tmp/reference-{threading.get_ident()}{suffix}"
             with open(reference_path, "wb") as f:
                 f.write(raw)
+
+        chunks = split_text(text)
+        generated = []
         with lock, torch.inference_mode():
-            wav = model.generate(text, audio_prompt_path=reference_path, exaggeration=exaggeration, cfg_weight=cfg_weight, temperature=temperature, language_id="pt")
+            for chunk in chunks:
+                wav = model.generate(
+                    chunk,
+                    audio_prompt_path=reference_path,
+                    exaggeration=exaggeration,
+                    cfg_weight=cfg_weight,
+                    temperature=temperature,
+                    language_id="pt",
+                )
+                generated.append(wav.squeeze(0).detach().cpu().numpy().reshape(-1))
+        pause = np.zeros(int(model.sr * 0.18), dtype=np.float32)
+        joined = []
+        for index, segment in enumerate(generated):
+            if index:
+                joined.append(pause)
+            joined.append(segment.astype(np.float32, copy=False))
+        audio = np.concatenate(joined)
         buffer = io.BytesIO()
-        sf.write(buffer, wav.squeeze(0).cpu().numpy(), model.sr, format="WAV", subtype="PCM_16")
-        return Response(buffer.getvalue(), media_type="audio/wav", headers={"X-Audio-Sample-Rate": str(model.sr)})
+        sf.write(buffer, audio, model.sr, format="WAV", subtype="PCM_16")
+        return Response(
+            buffer.getvalue(),
+            media_type="audio/wav",
+            headers={"X-Audio-Sample-Rate": str(model.sr), "X-Generated-Segments": str(len(chunks))},
+        )
     except HTTPException:
         raise
     except Exception as exc:
@@ -72,5 +117,3 @@ async def generate(
     finally:
         if reference_path and os.path.exists(reference_path):
             os.remove(reference_path)
-
-
