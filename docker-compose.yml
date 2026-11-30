@@ -1,12 +1,9 @@
 services:
   web:
-    image: nginx:1.27.5-alpine
+    build: ./services/web
     depends_on:
       api:
         condition: service_healthy
-    volumes:
-      - ./services/web/index.html:/usr/share/nginx/html/index.html:ro
-      - ./services/web/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health || exit 1"]
