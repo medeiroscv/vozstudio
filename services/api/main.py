@@ -1,34 +1,24 @@
 import base64
 import json
 import os
-import secrets
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Annotated
 
 import boto3
 import psycopg
 import redis
 from botocore.client import Config
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import Response
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Voz Studio API", version="0.1.0", description="API do estúdio Voz Studio AI")
-security = HTTPBasic()
 DATABASE_URL = os.environ["DATABASE_URL"]
 REDIS_URL = os.environ["REDIS_URL"]
 S3_BUCKET = os.environ.get("S3_BUCKET", "vozstudio")
 
 
-def authorized(credentials: Annotated[HTTPBasicCredentials, Depends(security)]):
-    user_ok = secrets.compare_digest(credentials.username.encode(), os.environ["STUDIO_USER"].encode())
-    pass_ok = secrets.compare_digest(credentials.password.encode(), os.environ["STUDIO_PASSWORD"].encode())
-    if not (user_ok and pass_ok):
-        raise HTTPException(status_code=401, detail="Credenciais inválidas", headers={"WWW-Authenticate": "Basic"})
-    return credentials.username
 
 
 def s3_client():
@@ -109,7 +99,7 @@ def openapi():
 
 
 @app.get("/voices")
-def list_voices(user: Annotated[str, Depends(authorized)]):
+def list_voices():
     with psycopg.connect(DATABASE_URL) as conn:
         rows = conn.execute("SELECT id,name,created_at FROM voices ORDER BY created_at DESC").fetchall()
     return [{"id": row[0], "name": row[1], "created_at": row[2].isoformat()} for row in rows]
@@ -117,7 +107,6 @@ def list_voices(user: Annotated[str, Depends(authorized)]):
 
 @app.post("/voices")
 async def add_voice(
-    user: Annotated[str, Depends(authorized)],
     name: str,
     consent_confirmed: bool,
     audio: UploadFile = File(...),
@@ -139,7 +128,7 @@ async def add_voice(
 
 
 @app.post("/jobs", status_code=202)
-def create_job(payload: JobInput, user: Annotated[str, Depends(authorized)], idempotency_key: str | None = None):
+def create_job(payload: JobInput, idempotency_key: str | None = None):
     job_id = str(uuid.uuid5(uuid.NAMESPACE_URL, idempotency_key)) if idempotency_key else str(uuid.uuid4())
     voice_key = None
     if payload.voice_id:
@@ -164,7 +153,7 @@ def create_job(payload: JobInput, user: Annotated[str, Depends(authorized)], ide
 
 
 @app.get("/jobs")
-def list_jobs(user: Annotated[str, Depends(authorized)], limit: int = 50):
+def list_jobs(limit: int = 50):
     with psycopg.connect(DATABASE_URL) as conn:
         rows = conn.execute(
             "SELECT id,original_text,status,audio_key,error,created_at,updated_at FROM jobs ORDER BY created_at DESC LIMIT %s",
@@ -178,7 +167,7 @@ def job_json(row):
 
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str, user: Annotated[str, Depends(authorized)]):
+def get_job(job_id: str, ):
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute("SELECT id,original_text,status,audio_key,error,created_at,updated_at FROM jobs WHERE id=%s", (job_id,)).fetchone()
     if not row:
@@ -187,7 +176,7 @@ def get_job(job_id: str, user: Annotated[str, Depends(authorized)]):
 
 
 @app.post("/jobs/{job_id}/cancel")
-def cancel_job(job_id: str, user: Annotated[str, Depends(authorized)]):
+def cancel_job(job_id: str, ):
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=%s AND status IN ('queued','processing') RETURNING id", (job_id,)).fetchone()
     if not row:
@@ -197,7 +186,7 @@ def cancel_job(job_id: str, user: Annotated[str, Depends(authorized)]):
 
 
 @app.get("/jobs/{job_id}/audio")
-def get_audio(job_id: str, user: Annotated[str, Depends(authorized)]):
+def get_audio(job_id: str, ):
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute("SELECT audio_key FROM jobs WHERE id=%s AND status='completed'", (job_id,)).fetchone()
     if not row or not row[0]:
