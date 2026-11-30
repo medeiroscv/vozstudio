@@ -389,6 +389,20 @@ def cancel_job(job_id: str):
     return {"id": job_id, "status": "cancelled"}
 
 
+
+@app.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: str):
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute("SELECT status,audio_key FROM jobs WHERE id=%s", (job_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Geração não encontrada.")
+        if row[0] in {"queued", "processing"}:
+            raise HTTPException(409, "Cancele ou aguarde a tarefa antes de excluí-la.")
+        if row[1]:
+            s3_client().delete_object(Bucket=S3_BUCKET, Key=row[1])
+        conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
+    return Response(status_code=204)
+
 @app.get("/jobs/{job_id}/audio")
 def get_audio(job_id: str):
     with psycopg.connect(DATABASE_URL) as conn:
