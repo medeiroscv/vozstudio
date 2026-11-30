@@ -272,7 +272,7 @@ def delete_voice(voice_id: str):
             raise HTTPException(404, "Voz não encontrada.")
         s3_client().delete_object(Bucket=S3_BUCKET, Key=row[0])
         conn.execute("DELETE FROM voices WHERE id=%s", (voice_id,))
-        conn.execute("UPDATE studio_settings SET default_voice_id=NULL WHERE id=1 AND default_voice_id=%s", (voice_id,))
+        conn.execute("UPDATE studio_settings SET default_voice_id=NULL,default_speed_mode='model' WHERE id=1 AND default_voice_id=%s", (voice_id,))
     return Response(status_code=204)
 
 
@@ -417,7 +417,7 @@ def job_json(row):
 def get_job(job_id: str):
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute(
-            "SELECT id,original_text,status,audio_key,error,created_at,updated_at,project_id FROM jobs WHERE id=%s",
+            "SELECT id,original_text,status,audio_key,error,created_at,updated_at,project_id,speed_mode,speed,applied_speed,original_audio_key FROM jobs WHERE id=%s",
             (job_id,),
         ).fetchone()
     if not row:
