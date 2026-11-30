@@ -9,7 +9,7 @@ import boto3
 import psycopg
 import redis
 from botocore.client import Config
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -107,8 +107,8 @@ def list_voices():
 
 @app.post("/voices")
 async def add_voice(
-    name: str,
-    consent_confirmed: bool,
+    name: str = Form(...),
+    consent_confirmed: bool = Form(...),
     audio: UploadFile = File(...),
 ):
     if not consent_confirmed:
@@ -167,7 +167,7 @@ def job_json(row):
 
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str, ):
+def get_job(job_id: str):
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute("SELECT id,original_text,status,audio_key,error,created_at,updated_at FROM jobs WHERE id=%s", (job_id,)).fetchone()
     if not row:
@@ -176,7 +176,7 @@ def get_job(job_id: str, ):
 
 
 @app.post("/jobs/{job_id}/cancel")
-def cancel_job(job_id: str, ):
+def cancel_job(job_id: str):
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=%s AND status IN ('queued','processing') RETURNING id", (job_id,)).fetchone()
     if not row:
@@ -186,7 +186,7 @@ def cancel_job(job_id: str, ):
 
 
 @app.get("/jobs/{job_id}/audio")
-def get_audio(job_id: str, ):
+def get_audio(job_id: str):
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute("SELECT audio_key FROM jobs WHERE id=%s AND status='completed'", (job_id,)).fetchone()
     if not row or not row[0]:
