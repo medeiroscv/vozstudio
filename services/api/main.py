@@ -1,3 +1,4 @@
+import http.client
 import json
 import mimetypes
 import os
@@ -137,29 +138,43 @@ def health():
 @app.get("/health/services")
 def health_services():
     checks = {"api": "ok"}
+    errors = {}
     try:
         with psycopg.connect(DATABASE_URL) as conn:
             conn.execute("SELECT 1")
         checks["postgres"] = "ok"
-    except Exception:
+    except Exception as exc:
         checks["postgres"] = "error"
+        errors["postgres"] = type(exc).__name__ + ": " + str(exc)[:160]
     try:
         redis.Redis.from_url(REDIS_URL).ping()
         checks["redis"] = "ok"
-    except Exception:
+    except Exception as exc:
         checks["redis"] = "error"
+        errors["redis"] = type(exc).__name__ + ": " + str(exc)[:160]
     try:
         s3_client().head_bucket(Bucket=S3_BUCKET)
         checks["storage"] = "ok"
-    except Exception:
+    except Exception as exc:
         checks["storage"] = "error"
+        errors["storage"] = type(exc).__name__ + ": " + str(exc)[:160]
     try:
-        with urlopen(TTS_URL + "/health", timeout=3) as response:
-            checks["tts"] = "ok" if response.status == 200 else "error"
-    except Exception:
+        connection = http.client.HTTPConnection("tts", 8000, timeout=3)
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        response.read()
+        checks["tts"] = "ok" if response.status == 200 else "error"
+        if response.status != 200:
+            errors["tts"] = "HTTP " + str(response.status)
+        connection.close()
+    except Exception as exc:
         checks["tts"] = "error"
-    return {"services": checks, "status": "ok" if all(v == "ok" for v in checks.values()) else "degraded"}
-
+        errors["tts"] = type(exc).__name__ + ": " + str(exc)[:160]
+    return {
+        "services": checks,
+        "errors": errors,
+        "status": "ok" if all(v == "ok" for v in checks.values()) else "degraded",
+    }
 
 @app.get("/openapi.json")
 def openapi():
