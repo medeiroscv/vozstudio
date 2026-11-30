@@ -1,0 +1,9 @@
+.env
+*.wav
+*.mp3
+__pycache__/
+.next/
+node_modules/
+venv/
+
+
