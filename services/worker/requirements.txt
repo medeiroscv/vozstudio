@@ -1,0 +1,6 @@
+requests==2.32.3
+redis==5.2.1
+psycopg[binary]==3.2.6
+boto3==1.37.18
+
+
