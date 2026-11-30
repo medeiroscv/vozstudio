@@ -25,7 +25,34 @@ services:
       S3_SECRET_KEY: ${RUSTFS_SECRET_KEY}
       S3_BUCKET: vozstudio
     depends_on:
-      postgres:
+      worker:
+    build: ./services/worker
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      TTS_URL: http://tts:8000
+      S3_ENDPOINT: http://storage:9000
+      S3_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      S3_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      S3_BUCKET: vozstudio
+      POLL_TIMEOUT: "5"
+    depends_on:
+      api:
+        condition: service_healthy
+      storage:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,redis; redis.Redis.from_url(os.environ['REDIS_URL']).ping()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+  postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
